@@ -16,6 +16,33 @@
 
 ---
 
+## Итоговый список файлов проекта (ДОЛЖЕН БЫТЬ В ТЕОРИИ)
+
+```
+project/
+├── params.yaml                 # Track 0, день 0 ЕСТЬ
+├── conventions.md              # Track 0, день 0 ЕСТЬ
+├── missions/
+│   ├── straight.csv            # Track 0, день 1 ЕСТЬ
+│   ├── turn.csv
+│   └── curve.csv
+├── rover.urdf                  # Track 1 (v1) + Track 2 (v2)
+├── flat.world                  # Track 1
+├── cmd_publisher.py            # Track 2
+├── calc.ipynb                  # Track 0 ЕСТЬ (ДОБАВИТЬ КОНЕЦ ПОСЛЕ СИМУЛЯЦИИ)
+├── results/
+│   ├── ref_straight.csv        # Track 0, день 3 ЕСТЬ
+│   ├── ref_turn.csv            # Track 0, день 4 ЕСТЬ
+│   ├── ref_curve.csv           # Track 0, день 4 ЕСТЬ
+│   ├── gazebo_straight.csv     # Track 3
+│   ├── gazebo_turn.csv         # Track 3
+│   ├── gazebo_curve.csv        # Track 3
+│   └── gazebo_cmd_*.csv        # Track 3
+├── README.md                   # Track 4
+└── report.pdf                  # Track 4
+```
+---
+
 ## Общие задачи проекта
 
 Что должно быть сделано к концу недели:
@@ -40,23 +67,23 @@
 
 **Зона:** `params.yaml`, `conventions.md`, `calc.ipynb`, `ref_*.csv`, таблица валидации.
 
-**День 0 (до всего остального):**
+**День 0 (до всего остального):** СДЕЛАНО
 - `params.yaml` — все числа: геометрия, массы, инерции, подвеска, шины, руление.
 - `conventions.md` — оси мира, оси шарниров, имена колёс, формат CSV, единицы.
 
-**День 1:**
+**День 1:** СДЕЛАНО
 - `missions/straight.csv`, `turn.csv`, `curve.csv` (формат `t, tau, delta`).
 - Таблица «параметр → тег URDF» (15–20 строк).
 
-**День 2–3:**
+**День 2–3:** СДЕЛАНО
 - `calc.ipynb`, блоки 0–5: SymPy-кинематика, кинетическая энергия, уравнения Лагранжа, предельные случаи (δ=0, τ=0, малые δ).
 - `ref_straight.csv` → отдать Track 3.
 
-**День 4:**
+**День 4:** СДЕЛАНО
 - `ref_turn.csv`, `ref_curve.csv` → отдать Track 3 и Track 4.
 - Блок 8: таблица валидации, колонка «Расчёт».
 
-**День 5:**
+**День 5:** ЖДУ МАТЕРИАЛОВ
 - Заполнить колонку «Gazebo» по данным Track 3.
 - `calc.html` (экспорт ноутбука) → отдать Track 4.
 
@@ -152,30 +179,3 @@
 6. **Логи Gazebo:** `t, v, x, y, psi, psi_dot` (из `/odom`), плюс `steer_FL`, `steer_FR`, `susp_FL`, `susp_FR` (из `/joint_states`).
 7. **Единицы:** СИ везде; углы в радианах.
 
----
-
-## Итоговый список файлов проекта
-
-```
-project/
-├── params.yaml                 # Track 0, день 0
-├── conventions.md              # Track 0, день 0
-├── missions/
-│   ├── straight.csv            # Track 0, день 1
-│   ├── turn.csv
-│   └── curve.csv
-├── rover.urdf                  # Track 1 (v1) + Track 2 (v2)
-├── flat.world                  # Track 1
-├── cmd_publisher.py            # Track 2
-├── calc.ipynb                  # Track 0
-├── results/
-│   ├── ref_straight.csv        # Track 0, день 3
-│   ├── ref_turn.csv            # Track 0, день 4
-│   ├── ref_curve.csv           # Track 0, день 4
-│   ├── gazebo_straight.csv     # Track 3
-│   ├── gazebo_turn.csv         # Track 3
-│   ├── gazebo_curve.csv        # Track 3
-│   └── gazebo_cmd_*.csv        # Track 3
-├── README.md                   # Track 4
-└── report.pdf                  # Track 4
-```
