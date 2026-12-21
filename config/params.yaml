@@ -1,0 +1,57 @@
+# =============================================================
+# Единственный источник чисел (СИ)
+# Читают: calc_refs.py, xacro (через аргументы), sim_runner.py,
+#         compare.py, stability.py, sweep.py
+# =============================================================
+
+# --- Режим: slip | noslip | full ---
+mode: slip
+
+# --- Геометрия ---
+L: 1.0                   # база (между осями), м
+B: 0.6                   # колея, м
+r: 0.15                  # радиус колеса, м
+l_f: 0.5                 # CG -> передняя ось, м
+l_r: 0.5                 # CG -> задняя ось, м
+h_cg: 0.30               # CG над землёй, м
+wheel_width: 0.08        # ширина колеса, м
+
+# --- Массы и инерции ---
+m_chassis: 50.0
+m_wheel: 2.0
+Ixx_chassis: 2.0
+Iyy_chassis: 5.0
+Izz_chassis: 6.0
+I_wheel: 0.02            # осевой момент колеса, кг·м²
+I_wheel_side: 0.01       # радиальный, кг·м²
+
+# --- Подвеска (передние колёса) ---
+susp_k: 15000.0          # Н/м
+susp_c: 150.0            # Н·с/м
+susp_x0: 0.0095          # статическая просадка, м
+susp_range: 0.05         # ход подвески ±, м
+susp_spring_reference: 0.0   # подбирается эмпирически (0 даёт просадку x0)
+
+# --- Шины (общее) ---
+mu_long: 1.8
+mu_lat: 1.6
+f_roll: 0.01             # коэфф. сопротивления качению
+
+# --- Модель проскальзывания (mode=slip/full) ---
+tire_model: linear_sat   # linear_sat | pacejka
+C_kappa: 50000.0         # Н на единицу kappa
+C_alpha: 30000.0         # Н на rad
+slip_norm: max_abs       # |r*w - v| / max(|r*w|, |v|)
+
+# --- Gazebo WheelSlip (mode=slip/full) ---
+gz_slip_compliance_lat: 0.001
+gz_slip_compliance_lon: 0.001
+gz_wheel_normal_force: 142.2    # m_total*g/4
+gz_wheel_radius: 0.15
+
+# --- Руление ---
+delta_max: 0.52
+steer_p_gain: 0.5
+
+# --- Мир ---
+g: 9.81

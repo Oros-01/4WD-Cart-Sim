@@ -1,0 +1,259 @@
+<?xml version="1.0"?>
+<robot name="rover" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="enable_slip" default="false"/>
+
+  <!-- ======== Параметры (СИ) ======== -->
+  <xacro:property name="m_c"            value="50.0"/>
+  <xacro:property name="m_w"            value="2.0"/>
+  <xacro:property name="Ixx_c"          value="2.0"/>
+  <xacro:property name="Iyy_c"          value="5.0"/>
+  <xacro:property name="Izz_c"          value="6.0"/>
+  <xacro:property name="I_w"            value="0.02"/>
+  <xacro:property name="I_w_side"       value="0.01"/>
+  <xacro:property name="r_w"            value="0.15"/>
+  <xacro:property name="w_w"            value="0.08"/>
+  <xacro:property name="L"              value="1.0"/>
+  <xacro:property name="B"              value="0.6"/>
+  <xacro:property name="l_f"            value="0.5"/>
+  <xacro:property name="l_r"            value="0.5"/>
+  <xacro:property name="h_cg"           value="0.30"/>
+  <xacro:property name="susp_k"         value="15000.0"/>
+  <xacro:property name="susp_c"         value="150.0"/>
+  <xacro:property name="susp_ref"       value="0.0"/>
+  <xacro:property name="susp_range"     value="0.05"/>
+  <xacro:property name="mu_long"        value="1.8"/>
+  <xacro:property name="mu_lat"         value="1.6"/>
+  <xacro:property name="f_roll"         value="0.01"/>
+  <xacro:property name="gz_slip_lat"    value="0.001"/>
+  <xacro:property name="gz_slip_lon"    value="0.001"/>
+  <xacro:property name="gz_N"           value="142.2"/>
+  <xacro:property name="delta_max"      value="0.52"/>
+
+  <!-- ======== Материалы ======== -->
+  <material name="grey"><color rgba="0.5 0.5 0.5 1.0"/></material>
+  <material name="black"><color rgba="0.05 0.05 0.05 1.0"/></material>
+
+  <!-- ======== Шасси ======== -->
+  <link name="base_link">
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="${m_c}"/>
+      <inertia ixx="${Ixx_c}" ixy="0" ixz="0"
+               iyy="${Iyy_c}" iyz="0"
+               izz="${Izz_c}"/>
+    </inertial>
+    <visual>
+      <origin xyz="0 0 0.0" rpy="0 0 0"/>
+      <geometry><box size="0.9 0.55 0.14"/></geometry>
+      <material name="grey"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0.0" rpy="0 0 0"/>
+      <geometry><box size="0.9 0.55 0.10"/></geometry>
+    </collision>
+  </link>
+
+  <!-- ======== Макрос колеса ======== -->
+  <xacro:macro name="wheel_link" params="name">
+    <link name="${name}">
+      <inertial>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <mass value="${m_w}"/>
+        <inertia ixx="${I_w_side}" ixy="0" ixz="0"
+                 iyy="${I_w}"      iyz="0"
+                 izz="${I_w_side}"/>
+      </inertial>
+      <visual>
+        <origin xyz="0 0 0" rpy="1.5707963 0 0"/>
+        <geometry>
+          <cylinder radius="${r_w}" length="${w_w}"/>
+        </geometry>
+        <material name="black"/>
+      </visual>
+      <collision>
+        <origin xyz="0 0 0" rpy="1.5707963 0 0"/>
+        <geometry>
+          <cylinder radius="${r_w}" length="${w_w}"/>
+        </geometry>
+      </collision>
+    </link>
+  </xacro:macro>
+
+  <!-- ======== Задние колёса ======== -->
+  <xacro:wheel_link name="wheel_RL"/>
+  <joint name="drive_RL" type="continuous">
+    <parent link="base_link"/>
+    <child link="wheel_RL"/>
+    <origin xyz="${-l_r} ${ B/2} ${-h_cg + r_w}"/>
+    <axis xyz="0 1 0"/>
+  </joint>
+
+  <xacro:wheel_link name="wheel_RR"/>
+  <joint name="drive_RR" type="continuous">
+    <parent link="base_link"/>
+    <child link="wheel_RR"/>
+    <origin xyz="${-l_r} ${-B/2} ${-h_cg + r_w}"/>
+    <axis xyz="0 1 0"/>
+  </joint>
+
+  <!-- ======== Макрос переднего колеса (susp -> steer -> wheel) ======== -->
+  <xacro:macro name="front_wheel" params="tag y_pos">
+    <!-- susp_link -->
+    <link name="susp_link_${tag}">
+      <inertial>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <mass value="0.01"/>
+        <inertia ixx="1e-6" ixy="0" ixz="0"
+                 iyy="1e-6" iyz="0"
+                 izz="1e-6"/>
+      </inertial>
+    </link>
+    <joint name="susp_${tag}" type="prismatic">
+      <parent link="base_link"/>
+      <child link="susp_link_${tag}"/>
+      <origin xyz="${l_f} ${y_pos} ${-h_cg + r_w}"/>
+      <axis xyz="0 0 1"/>
+      <limit lower="${-susp_range}" upper="${susp_range}"
+             effort="5000.0" velocity="1.0"/>
+      <dynamics damping="${susp_c}" friction="0.0"/>
+    </joint>
+
+    <!-- steer_link -->
+    <link name="steer_link_${tag}">
+      <inertial>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+        <mass value="0.01"/>
+        <inertia ixx="1e-6" ixy="0" ixz="0"
+                 iyy="1e-6" iyz="0"
+                 izz="1e-6"/>
+      </inertial>
+    </link>
+    <joint name="steer_${tag}" type="revolute">
+      <parent link="susp_link_${tag}"/>
+      <child link="steer_link_${tag}"/>
+      <origin xyz="0 0 0"/>
+      <axis xyz="0 0 1"/>
+      <limit lower="${-delta_max}" upper="${delta_max}"
+             effort="200.0" velocity="10.0"/>
+    </joint>
+
+    <!-- wheel -->
+    <xacro:wheel_link name="wheel_${tag}"/>
+    <joint name="wheel_${tag}_joint" type="continuous">
+      <parent link="steer_link_${tag}"/>
+      <child link="wheel_${tag}"/>
+      <origin xyz="0 0 0"/>
+      <axis xyz="0 1 0"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:front_wheel tag="FL" y_pos="${ B/2}"/>
+  <xacro:front_wheel tag="FR" y_pos="${-B/2}"/>
+
+  <!-- ======== Подвеска: пружина + демпфер ======== -->
+  <gazebo reference="susp_FL">
+    <implicitSpringDamper>true</implicitSpringDamper>
+    <springStiffness>${susp_k}</springStiffness>
+    <springReference>${susp_ref}</springReference>
+    <damping>${susp_c}</damping>
+  </gazebo>
+  <gazebo reference="susp_FR">
+    <implicitSpringDamper>true</implicitSpringDamper>
+    <springStiffness>${susp_k}</springStiffness>
+    <springReference>${susp_ref}</springReference>
+    <damping>${susp_c}</damping>
+  </gazebo>
+
+  <!-- ======== Трение колёс (ODE) ======== -->
+  <xacro:macro name="wheel_friction" params="name">
+    <gazebo reference="${name}">
+      <mu1>${mu_long}</mu1>
+      <mu2>${mu_lat}</mu2>
+      <rolling_friction>${f_roll}</rolling_friction>
+      <kp>1000000.0</kp>
+      <kd>100.0</kd>
+      <minDepth>0.001</minDepth>
+      <maxVel>0.1</maxVel>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:wheel_friction name="wheel_RL"/>
+  <xacro:wheel_friction name="wheel_RR"/>
+  <xacro:wheel_friction name="wheel_FL"/>
+  <xacro:wheel_friction name="wheel_FR"/>
+
+  <!-- ======== Ackermann drive ======== -->
+  <gazebo>
+    <plugin name="ackermann" filename="libgazebo_ros_ackermann_drive.so">
+      <ros>
+        <namespace>/</namespace>
+      </ros>
+      <update_rate>50.0</update_rate>
+      <left_joint>drive_RL</left_joint>
+      <right_joint>drive_RR</right_joint>
+      <left_steering_joint>steer_FL</left_steering_joint>
+      <right_steering_joint>steer_FR</right_steering_joint>
+      <wheel_separation>${B}</wheel_separation>
+      <wheel_base>${L}</wheel_base>
+      <wheel_radius>${r_w}</wheel_radius>
+      <max_steering_angle>${delta_max}</max_steering_angle>
+      <max_wheel_torque>50.0</max_wheel_torque>
+      <max_wheel_acceleration>5.0</max_wheel_acceleration>
+      <publish_odom>true</publish_odom>
+      <publish_odom_tf>true</publish_odom_tf>
+      <publish_wheel_tf>true</publish_wheel_tf>
+      <odom_frame>odom</odom_frame>
+      <robot_base_frame>base_link</robot_base_frame>
+      <odom_topic>/odom</odom_topic>
+      <command_topic>/cmd_vel</command_topic>
+    </plugin>
+  </gazebo>
+
+  <!-- ======== JointState publisher ======== -->
+  <gazebo>
+    <plugin name="js" filename="libgazebo_ros_joint_state_publisher.so">
+      <ros>
+        <namespace>/</namespace>
+      </ros>
+      <update_rate>50.0</update_rate>
+      <joint_name>drive_RL</joint_name>
+      <joint_name>drive_RR</joint_name>
+      <joint_name>wheel_FL_joint</joint_name>
+      <joint_name>wheel_FR_joint</joint_name>
+      <joint_name>steer_FL</joint_name>
+      <joint_name>steer_FR</joint_name>
+      <joint_name>susp_FL</joint_name>
+      <joint_name>susp_FR</joint_name>
+    </plugin>
+  </gazebo>
+
+  <!-- ======== WheelSlip (условно) ======== -->
+  <xacro:if value="$(arg enable_slip)">
+    <xacro:macro name="wheelslip" params="name link">
+      <plugin name="wheel_slip_${name}" filename="libgazebo_ros_wheel_slip.so">
+        <ros>
+          <namespace>/</namespace>
+        </ros>
+        <wheel_link_name>${link}</wheel_link_name>
+        <slip_compliance_lateral>${gz_slip_lat}</slip_compliance_lateral>
+        <slip_compliance_longitudinal>${gz_slip_lon}</slip_compliance_longitudinal>
+        <wheel_normal_force>${gz_N}</wheel_normal_force>
+        <wheel_radius>${r_w}</wheel_radius>
+      </plugin>
+    </xacro:macro>
+
+    <gazebo>
+      <xacro:wheelslip name="rl" link="wheel_RL"/>
+    </gazebo>
+    <gazebo>
+      <xacro:wheelslip name="rr" link="wheel_RR"/>
+    </gazebo>
+    <gazebo>
+      <xacro:wheelslip name="fl" link="wheel_FL"/>
+    </gazebo>
+    <gazebo>
+      <xacro:wheelslip name="fr" link="wheel_FR"/>
+    </gazebo>
+  </xacro:if>
+
+</robot>
