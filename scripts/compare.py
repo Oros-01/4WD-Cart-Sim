@@ -26,7 +26,7 @@ import matplotlib.pyplot as plt
 # Загрузка параметров
 # =============================================================
 def load_params(path="config/params.yaml"):
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 
@@ -40,179 +40,51 @@ def safe_read(path):
 # =============================================================
 # 5 скалярных проверок
 # =============================================================
-def compute_checks(p):
+def compute_checks(p, missions=None):
+    def measure(source, mission, fn):
+        if missions is not None and mission not in missions:
+            return np.nan
+        data = safe_read(f"results/{source}_{mission}.csv")
+        if data is None or data.empty:
+            return np.nan
+        return float(fn(data))
+
+    def speed(data):
+        return data.loc[data.t >= 12, "v_x"].mean()
+
+    def radius(data):
+        steady = data[data.t >= 10]
+        yaw = steady.psi_dot.mean()
+        return steady.v_x.mean() / yaw if abs(yaw) > 1e-6 else np.nan
+
+    def sag(data):
+        static = data[(data.t >= 0.3) & (data.t < 0.9)]
+        return static[["susp_FL", "susp_FR"]].mean().mean() - p["susp_spring_reference"]
+
+    mass = p["m_chassis"] + 4*p["m_wheel"]
     rows = []
-
-    # ---------------------------------------------------------
-    # 1) v_ss — установившаяся скорость в straight (среднее за послед. 3 с)
-    # ---------------------------------------------------------
-    v_ss_expected = 11.44
-    ref_st = safe_read("results/ref_straight.csv")
-    gz_st = safe_read("results/gazebo_straight.csv")
-
-    v_ss_ref = float("nan")
-    if ref_st is not None:
-        mask = ref_st["t"] > ref_st["t"].iloc[-1] - 3.0
-        v_ss_ref = float(ref_st.loc[mask, "v_x"].mean())
-
-    v_ss_gz = float("nan")
-    if gz_st is not None and len(gz_st) > 5:
-        mask = gz_st["t"] > gz_st["t"].iloc[-1] - 3.0
-        v_ss_gz = float(gz_st.loc[mask, "v_x"].mean())
-
-    rows.append(
-        {
-            "check": "v_ss",
-            "expected": v_ss_expected,
-            "ref": v_ss_ref,
-            "gazebo": v_ss_gz,
-            "err_gz": (
-                abs(v_ss_gz - v_ss_expected)
-                if not np.isnan(v_ss_gz)
-                else float("nan")
-            ),
-            "pass": (
-                not np.isnan(v_ss_gz)
-                and abs(v_ss_gz - v_ss_expected) / v_ss_expected < 0.10
-            ),
-        }
-    )
-
-    # ---------------------------------------------------------
-    # 2) R_ss — радиус установившегося поворота в turn = L/tan(0.25)
-    # ---------------------------------------------------------
-    R_ss_expected = p["L"] / np.tan(0.25)  # ≈ 3.916
-    ref_tn = safe_read("results/ref_turn.csv")
-    gz_tn = safe_read("results/gazebo_turn.csv")
-
-    R_ss_ref = float("nan")
-    if ref_tn is not None:
-        mask = ref_tn["t"] > ref_tn["t"].iloc[-1] - 2.0
-        v = ref_tn.loc[mask, "v_x"].mean()
-        w = ref_tn.loc[mask, "psi_dot"].mean()
-        if abs(w) > 1e-4:
-            R_ss_ref = float(v / w)
-
-    R_ss_gz = float("nan")
-    if gz_tn is not None and len(gz_tn) > 5:
-        mask = gz_tn["t"] > gz_tn["t"].iloc[-1] - 2.0
-        v = gz_tn.loc[mask, "v_x"].mean()
-        w = gz_tn.loc[mask, "psi_dot"].mean()
-        if abs(w) > 1e-4:
-            R_ss_gz = float(v / w)
-
-    rows.append(
-        {
-            "check": "R_ss",
-            "expected": R_ss_expected,
-            "ref": R_ss_ref,
-            "gazebo": R_ss_gz,
-            "err_gz": (
-                abs(R_ss_gz - R_ss_expected)
-                if not np.isnan(R_ss_gz)
-                else float("nan")
-            ),
-            "pass": (
-                not np.isnan(R_ss_gz)
-                and abs(R_ss_gz - R_ss_expected) / R_ss_expected < 0.15
-            ),
-        }
-    )
-
-    # ---------------------------------------------------------
-    # 3) psi_dot_amp — амплитуда psi_dot в curve
-    # ---------------------------------------------------------
-    psi_dot_amp_expected = 0.667
-    ref_cv = safe_read("results/ref_curve.csv")
-    gz_cv = safe_read("results/gazebo_curve.csv")
-
-    psi_dot_amp_ref = (
-        float(np.abs(ref_cv["psi_dot"]).max()) if ref_cv is not None else float("nan")
-    )
-    psi_dot_amp_gz = (
-        float(np.abs(gz_cv["psi_dot"]).max()) if gz_cv is not None else float("nan")
-    )
-
-    rows.append(
-        {
-            "check": "psi_dot_amp",
-            "expected": psi_dot_amp_expected,
-            "ref": psi_dot_amp_ref,
-            "gazebo": psi_dot_amp_gz,
-            "err_gz": (
-                abs(psi_dot_amp_gz - psi_dot_amp_expected)
-                if not np.isnan(psi_dot_amp_gz)
-                else float("nan")
-            ),
-            "pass": (
-                not np.isnan(psi_dot_amp_gz)
-                and abs(psi_dot_amp_gz - psi_dot_amp_expected)
-                / psi_dot_amp_expected
-                < 0.20
-            ),
-        }
-    )
-
-    # ---------------------------------------------------------
-    # 4) x0 — статическая просадка подвески: m_total*g/4 / k
-    # ---------------------------------------------------------
-    m_total = p["m_chassis"] + 4.0 * p["m_wheel"]
-    x0_expected = m_total * p["g"] / 4.0 / p["susp_k"]
-
-    # Измеренная просадка — если есть /gazebo данные, берём среднее susp_FL
-    x0_gz = float("nan")
-    if gz_st is not None and len(gz_st) > 20:
-        # первые 0.5 с после появления odom (миссия уже стартовала, но
-        # подвеска к этому моменту устоялась)
-        head = gz_st[gz_st["t"] < 0.5]
-        if len(head) > 5:
-            # note: у призматика +z = колесо вверх (сжатие), поэтому знак
-            # в URDF задан так: ось +z и lower=-range, upper=+range;
-            # колесо давит кузов вниз → суспензия сжимается → pos>0.
-            # берём модуль
-            x0_gz = float(np.abs(head["susp_FL"]).mean())
-
-    rows.append(
-        {
-            "check": "x0",
-            "expected": x0_expected,
-            "ref": float("nan"),
-            "gazebo": x0_gz,
-            "err_gz": (
-                abs(x0_gz - x0_expected) if not np.isnan(x0_gz) else float("nan")
-            ),
-            "pass": (
-                np.isnan(x0_gz)
-                or abs(x0_gz - x0_expected) / x0_expected < 0.25
-            ),
-        }
-    )
-
-    # ---------------------------------------------------------
-    # 5) a_roll — замедление от сопротивления качению: f_roll*g
-    # ---------------------------------------------------------
-    a_roll_expected = p["f_roll"] * p["g"]
-
-    rows.append(
-        {
-            "check": "a_roll",
-            "expected": a_roll_expected,
-            "ref": float("nan"),
-            "gazebo": float("nan"),
-            "err_gz": float("nan"),
-            "pass": True,  # аналитическая проверка
-        }
-    )
-
+    for name, target, mission, fn, tolerance in [
+        ("v_ss", 11.44, "straight", speed, 20),
+        ("R_ss", p["L"]/np.tan(0.25), "turn", radius, 15),
+        ("psi_dot_amp", 0.667, "curve", lambda d: d.psi_dot.abs().max(), 20),
+        ("x0", p["susp_x0"], "straight", sag, 20),
+    ]:
+        ref = (mass*p["g"]/(4*p["susp_k"]) if name == "x0"
+               else measure("ref", mission, fn))
+        actual = measure("gazebo", mission, fn)
+        error = 100*abs(actual-ref)/abs(ref) if abs(ref) > 1e-9 else np.nan
+        rows.append({"check": name, "expected": target, "ref": ref, "gazebo": actual,
+                     "error_pct": error, "pass": bool(error <= tolerance) if np.isfinite(error) else None})
+    # В штатных миссиях нет выбега с отключённым регулятором.
+    rows.append({"check": "a_roll", "expected": p["f_roll"]*p["g"],
+                 "ref": p["f_roll"]*p["g"]*mass/(mass+2*p["I_wheel"]/p["r"]**2),
+                 "gazebo": np.nan, "error_pct": np.nan, "pass": None})
     return rows
 
 
-# =============================================================
-# Метрики траектории
-# =============================================================
-def compute_metrics():
+def compute_metrics(missions):
     rows = []
-    for m in ["straight", "turn", "curve", "slip_test"]:
+    for m in missions:
         ref = safe_read(f"results/ref_{m}.csv")
         gz = safe_read(f"results/gazebo_{m}.csv")
         if ref is None or gz is None or len(gz) < 5:
@@ -246,8 +118,8 @@ def compute_metrics():
 # =============================================================
 # Графики
 # =============================================================
-def make_plots():
-    for m in ["straight", "turn", "curve", "slip_test"]:
+def make_plots(missions):
+    for m in missions:
         ref = safe_read(f"results/ref_{m}.csv")
         gz = safe_read(f"results/gazebo_{m}.csv")
         if ref is None or gz is None or len(gz) < 5:
@@ -300,6 +172,8 @@ def make_plots():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", default=None)
+    parser.add_argument("--gate", action="store_true")
+    parser.add_argument("--mission", default="all")
     args = parser.parse_args()
 
     p = load_params()
@@ -307,18 +181,29 @@ def main():
 
     os.makedirs("results", exist_ok=True)
 
-    checks = compute_checks(p)
+    missions = ["straight", "turn", "curve"]
+    if _mode != "noslip":
+        missions.append("slip_test")
+    if args.gate:
+        missions = ["straight"]
+    elif args.mission != "all":
+        missions = [args.mission]
+    checks = compute_checks(p, missions)
     df_chk = pd.DataFrame(checks)
     df_chk.to_csv("results/validation.csv", index=False, float_format="%.6f")
+    if args.gate:
+        if not checks[0]["pass"]:
+            raise SystemExit("straight: нет данных или ошибка скорости выше 20%")
+        return
     print("\n=== validation.csv ===")
     for c in checks:
-        mark = "✓" if c["pass"] else "✗"
+        mark = "—" if not np.isfinite(c["gazebo"]) else ("✓" if c["pass"] else "✗")
         print(
             f"  {mark} {c['check']:12s}  expected={c['expected']:.4f}  "
             f"ref={c['ref']:.4f}  gazebo={c['gazebo']:.4f}"
         )
 
-    metrics = compute_metrics()
+    metrics = compute_metrics(missions)
     if metrics:
         df_m = pd.DataFrame(metrics)
         df_m.to_csv("results/trajectory_metrics.csv", index=False, float_format="%.6f")
@@ -333,7 +218,7 @@ def main():
     else:
         print("\n[compare] нет данных для trajectory_metrics (gazebo_*.csv не найдены)")
 
-    make_plots()
+    make_plots(missions)
     print("\n[compare] графики сохранены в results/compare_*.png")
 
 

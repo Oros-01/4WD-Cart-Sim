@@ -41,6 +41,10 @@ if [[ "$MODE" != "slip" && "$MODE" != "noslip" && "$MODE" != "full" ]]; then
   exit 1
 fi
 
+case "$MISSION" in
+  straight|turn|curve|slip_test|all) ;;
+  *) echo "Unknown mission: $MISSION"; exit 1 ;;
+esac
 ENABLE_SLIP="true"
 if [[ "$MODE" == "noslip" ]]; then
   ENABLE_SLIP="false"
@@ -54,31 +58,22 @@ echo "  rover_project"
 echo "  MODE=$MODE   MISSION=$MISSION   enable_slip=$ENABLE_SLIP"
 echo "============================================================"
 
-# --- 1. контейнер ---
-docker compose -f docker/docker-compose.yml up -d --build
-echo "[run.sh] контейнер rover_sim поднят"
-
-# --- 2. миссии ---
-if [[ ! -f missions/straight.csv || ! -f missions/turn.csv || \
-      ! -f missions/curve.csv   || ! -f missions/slip_test.csv ]]; then
-  echo "[run.sh] генерация миссий..."
-  docker compose -f docker/docker-compose.yml exec -T rover \
-    python3 scripts/make_missions.py
+# Один и тот же сценарий для WSL и запуска внутри контейнера.
+if [[ ! -f /.dockerenv ]]; then
+  docker compose -f docker/docker-compose.yml up -d --build
+  exec docker compose -f docker/docker-compose.yml exec -T rover \
+    bash run.sh --mode "$MODE" --mission "$MISSION"
 fi
-
-# --- 3. URDF под режим ---
-echo "[run.sh] сборка URDF (xacro enable_slip:=$ENABLE_SLIP)..."
-docker compose -f docker/docker-compose.yml exec -T rover bash -lc "
-  mkdir -p results && \
-  xacro models/rover.urdf.xacro enable_slip:=${ENABLE_SLIP} \
-    > results/rover_${MODE}.urdf && \
-  echo '[xacro] OK: results/rover_${MODE}.urdf'
-"
-
-# --- 4. эталоны ---
-echo "[run.sh] расчёт эталонов (calc_refs.py)..."
-docker compose -f docker/docker-compose.yml exec -T rover \
-  python3 scripts/calc_refs.py --mode "$MODE"
+set +u
+source /opt/ros/humble/setup.bash
+set -u
+mkdir -p results
+if [[ ! -f missions/straight.csv || ! -f missions/turn.csv ||
+      ! -f missions/curve.csv || ! -f missions/slip_test.csv ]]; then
+  python3 scripts/make_missions.py
+fi
+xacro models/rover.urdf.xacro enable_slip:="$ENABLE_SLIP" rear_suspension:=false -o "results/rover_$MODE.urdf"
+python3 scripts/calc_refs.py --mode "$MODE" --mission "$MISSION"
 
 # --- 5. симуляция ---
 MISSIONS_TO_RUN=()
@@ -93,28 +88,20 @@ fi
 
 for m in "${MISSIONS_TO_RUN[@]}"; do
   echo "[run.sh] ------------- миссия $m ($MODE) -------------"
-  # ROS 2 launch завершится, когда sim_runner завершит работу и выйдет.
-  docker compose -f docker/docker-compose.yml exec -T rover \
-    bash -lc "
-      source /opt/ros/humble/setup.bash && \
-      timeout 180s ros2 launch launch/sim.launch.py \
-        mission:=${m} mode:=${MODE} rviz:=false gui:=false \
-      || echo '[launch] завершён с кодом '\$?
-    "
+  rm -f "results/gazebo_$m.csv" "results/gazebo_cmd_$m.csv"
+  timeout 180s ros2 launch launch/sim.launch.py \
+    mission:="$m" mode:="$MODE" rviz:=false gui:=false
+  test -s "results/gazebo_$m.csv"
+  test -s "results/gazebo_cmd_$m.csv"
+  if [[ "$m" == straight ]]; then
+    python3 scripts/compare.py --gate
+  fi
 done
 
-# --- 6. пост-обработка ---
-echo "[run.sh] compare.py..."
-docker compose -f docker/docker-compose.yml exec -T rover \
-  python3 scripts/compare.py --mode "$MODE"
-
-# --- 7. устойчивость ---
-echo "[run.sh] stability.py..."
-docker compose -f docker/docker-compose.yml exec -T rover \
-  python3 scripts/stability.py --mode "$MODE"
-
-echo "============================================================"
-echo "  Готово. Смотри results/:"
-echo "    validation.csv, trajectory_metrics.csv, compare_*.png,"
-echo "    stability_map.csv/.png"
-echo "============================================================"
+python3 scripts/compare.py --mode "$MODE" --mission "$MISSION"
+python3 scripts/stability.py --mode "$MODE"
+mkdir -p "results/$MODE"
+for m in "${MISSIONS_TO_RUN[@]}"; do
+  cp results/{ref,gazebo,gazebo_cmd,live_errors}_"$m".csv "results/$MODE/"
+done
+cp results/{validation,trajectory_metrics}.csv "results/$MODE/"

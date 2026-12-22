@@ -26,6 +26,7 @@ from launch.actions import (
     IncludeLaunchDescription,
     OpaqueFunction,
     TimerAction,
+    Shutdown,
 )
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
@@ -95,6 +96,7 @@ def launch_setup(context, *args, **kwargs):
             "--mission", mission_val,
             "--mode", mode_val,
         ],
+        on_exit=[Shutdown(reason="Миссия завершена")],
         additional_env={"PYTHONUNBUFFERED": "1"},
         output="screen",
     )

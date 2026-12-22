@@ -51,7 +51,10 @@ gz_wheel_radius: 0.15
 
 # --- Руление ---
 delta_max: 0.52
-steer_p_gain: 0.5
+steer_p_gain: 220.0
+steer_d_gain: 2.0
+drive_p_gain: 5.0
+m_carrier: 0.15  # каждый из четырёх промежуточных узлов, входит в m_chassis
 
 # --- Мир ---
 g: 9.81

@@ -19,6 +19,3 @@ services:
     working_dir: /ws
     tty: true
     stdin_open: true
-    network_mode: host
-    ipc: host
-    privileged: true

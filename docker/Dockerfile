@@ -30,16 +30,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     x11-apps \
     && rm -rf /var/lib/apt/lists/*
 
-# --- pip-пакеты, которых может не быть в apt ---
-RUN pip3 install --no-cache-dir --upgrade pip && \
-    pip3 install --no-cache-dir \
-        sympy \
-        numpy \
-        scipy \
-        pandas \
-        pyyaml \
-        matplotlib
-
 # --- source ROS 2 в каждом shell ---
 RUN echo "source /opt/ros/humble/setup.bash" >> /root/.bashrc
 

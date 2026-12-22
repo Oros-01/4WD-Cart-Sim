@@ -22,7 +22,7 @@ from scipy.integrate import solve_ivp
 # Загрузка параметров
 # ---------------------------------------------------------------
 def load_params(path="config/params.yaml"):
-    with open(path, "r") as f:
+    with open(path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 
@@ -52,7 +52,10 @@ def symbolic_noslip(p):
     m_eff = m_total + 2.0 * I_w / r**2
 
     # продольная динамика
-    v_dot_sym = (2.0 * tau_sym / r - f_roll * m_total * g) / m_eff
+    energy = m_total*v_sym**2/2 + I_w*(v_sym/r)**2
+    acceleration = sp.Symbol("a")
+    force = 2*tau_sym/r - f_roll*m_total*g
+    v_dot_sym = sp.solve(sp.diff(energy, v_sym, 2)*acceleration - force, acceleration)[0]
 
     # кинематика (неголономная редукция)
     psi_dot_sym = v_sym * sp.tan(delta_sym) / L
@@ -97,6 +100,8 @@ def integrate_noslip(p, mission, out_csv):
         delta = delta_fn(t)
 
         v_dot = float(f_vdot(v, tau, delta))
+        if v <= 0 and v_dot < 0:
+            v_dot = 0.0
         psi_dot = float(f_psidot(v, delta))
 
         x_dot = v * np.cos(psi)
@@ -119,6 +124,8 @@ def integrate_noslip(p, mission, out_csv):
         max_step=0.01,
     )
 
+    if not sol.success:
+        raise RuntimeError(sol.message)
     t = sol.t
     x, y, psi, v = sol.y
 
@@ -170,7 +177,7 @@ def integrate_slip(p, mission, out_csv):
     mu_lat = p["mu_lat"]
 
     N = m_total * g / 4.0       # статическая нормальная сила на колесо
-    eps = 1e-6
+    eps = 0.05
 
     def rhs(t, state):
         x, y, psi, vx, vy, psi_dot, om_RL, om_RR = state
@@ -246,10 +253,7 @@ def integrate_slip(p, mission, out_csv):
 
         # --- сопротивление качению (против продольной скорости) ---
         F_roll_total = f_roll * m_total * g
-        if abs(vx) > 1e-4:
-            F_roll_sign = np.sign(vx)
-        else:
-            F_roll_sign = 0.0
+        F_roll_sign = np.tanh(vx / 0.01)
 
         # --- ускорения тела ---
         vx_dot = sum_Fx / m_total + vy * psi_dot - F_roll_total * F_roll_sign / m_total
@@ -290,11 +294,16 @@ def integrate_slip(p, mission, out_csv):
         max_step=0.005,
     )
 
+    if not sol.success:
+        raise RuntimeError(sol.message)
     t = sol.t
     x, y, psi, vx, vy, psi_dot, om_RL, om_RR = sol.y
 
     # --- пересчёт kappa / alpha для вывода ---
     delta_out = np.array([delta_fn(ti) for ti in t])
+    # Координаты центра задней оси, как в noslip.
+    x += l_r * (1 - np.cos(psi))
+    y -= l_r * np.sin(psi)
     n = len(t)
 
     kappa_RL = np.zeros(n)
@@ -373,8 +382,7 @@ def main():
     for m in missions:
         mission_path = f"missions/{m}.csv"
         if not os.path.exists(mission_path):
-            print(f"[calc_refs] ПРОПУСК: нет {mission_path}")
-            continue
+            raise FileNotFoundError(mission_path)
         mission = pd.read_csv(mission_path)
         out_csv = f"results/ref_{m}.csv"
         if mode_int == "noslip":

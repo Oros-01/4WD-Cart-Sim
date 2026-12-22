@@ -29,7 +29,7 @@ import matplotlib.pyplot as plt
 # Параметры
 # =============================================================
 def load_params(path="config/params.yaml"):
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return yaml.safe_load(f)
 
 
@@ -240,14 +240,14 @@ def main():
     os.makedirs("results", exist_ok=True)
 
     if mode == "noslip":
-        print("[stability] noslip: система тривиально устойчива (1 состояние v).")
+        print("[stability] noslip: нейтральная продольная линеаризация при v > 0.")
         with open("results/stability_summary.txt", "w") as f:
             f.write(
                 "mode=noslip\n"
                 "state: [v]\n"
                 "v_dot = (2*tau/r - f_roll*m*g) / m_eff\n"
-                "При tau=0: dv_dot/dv = 0 -> нейтрально; с учётом\n"
-                "сопротивления качению — асимптотически устойчиво.\n"
+                "При v > 0 производная ускорения по скорости равна нулю.\n"
+                "При нулевой тяге сопротивление останавливает тележку.\n"
             )
         # пустые CSV/PNG, чтобы compare-логика не падала
         pd.DataFrame(

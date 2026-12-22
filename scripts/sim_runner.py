@@ -1,27 +1,6 @@
 #!/usr/bin/env python3
-"""
-sim_runner.py — ROS 2 узел живой симуляции миссии с сравнением и маркерами.
+"""Публикация заданий Ackermann и запись телеметрии в симуляционном времени."""
 
-Что делает:
-  1. Читает missions/<m>.csv (t, tau, delta).
-  2. Интегрирует продольную динамику: m_eff*dv/dt = 2*tau/r - f_roll*m*g,
-     получает v_ref(t) — целевую скорость для ackermann_drive.
-  3. Публикует /cmd_vel: linear.x = v_ref, angular.z = v_ref*tan(delta)/L.
-  4. Подписан на /odom и /joint_states (use_sim_time=true → работа по /clock).
-  5. Каждые 0.5 с симуляции печатает:
-        t | e_xy | e_psi | v_ref | v_act | kappa_RL | alpha_RL
-     и пишет results/live_errors_<m>.csv.
-  6. Публикует Marker(LINE_STRIP): /ref_path (красный) и /actual_path (зелёный).
-  7. По завершении миссии сохраняет results/gazebo_<m>.csv и выходит.
-
-ВАЖНОЕ ЗАМЕЧАНИЕ ПРО ЗАВИСИМОСТЬ ОТ /odom:
-  gazebo_ros_ackermann_drive публикует /odom по колёсным энкодерам (dead reckoning).
-  • noslip: энкодеры = ground truth, /odom совпадает с траекторией.
-  • slip:   колёса крутятся быстрее, чем едет кузов → /odom «убегает» от ref,
-            именно это и показывает разницу моделей.
-  Для количественной валидации slip-модели Gazebo (ground truth) — добавить
-  в xacro libgazebo_ros_p3d.so (см. примечание в конце части 2).
-"""
 
 import argparse
 import os
@@ -35,7 +14,8 @@ import rclpy
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 
-from geometry_msgs.msg import Point, Twist
+from geometry_msgs.msg import Point
+from cmd_publisher import MissionPublisher
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import JointState
 from visualization_msgs.msg import Marker
@@ -61,17 +41,12 @@ class SimRunner(Node):
         # --- миссия ---
         mission_path = f"missions/{mission_name}.csv"
         if not os.path.exists(mission_path):
-            self.get_logger().error(f"Нет файла миссии {mission_path}")
-            self._done = True
-            return
+            raise FileNotFoundError(mission_path)
         self.mission = pd.read_csv(mission_path)
-        self.m_t = self.mission["t"].values.astype(float)
-        self.m_tau = self.mission["tau"].values.astype(float)
-        self.m_delta = self.mission["delta"].values.astype(float)
-        self.t_end = float(self.m_t[-1])
+        self.t_end = float(self.mission["t"].iloc[-1])
 
         # --- целевая скорость v_ref(t) из tau(t) ---
-        self.v_ref_grid = self._compute_vref_grid()
+        self.driver = MissionPublisher(self, self.mission, params)
 
         # --- эталон ---
         ref_path = f"results/ref_{mission_name}.csv"
@@ -84,6 +59,7 @@ class SimRunner(Node):
 
         # --- журналы ---
         self.gazebo_rows = []
+        self.commands = []
         self.error_rows = []
 
         # --- тайминг ---
@@ -94,7 +70,7 @@ class SimRunner(Node):
         self._last_print_t = -10.0
 
         # --- публикаторы ---
-        self.cmd_pub = self.create_publisher(Twist, "/cmd_vel", 10)
+
         self.ref_marker_pub = self.create_publisher(Marker, "/ref_path", 10)
         self.act_marker_pub = self.create_publisher(Marker, "/actual_path", 10)
 
@@ -112,31 +88,6 @@ class SimRunner(Node):
         self.get_logger().info(
             f"sim_runner: mission={mission_name} mode={mode} T_end={self.t_end:.2f}s"
         )
-
-    # ---------------------------------------------------------
-    # Интегрирование tau → v_ref
-    # ---------------------------------------------------------
-    def _compute_vref_grid(self) -> np.ndarray:
-        m_total = self.p["m_chassis"] + 4.0 * self.p["m_wheel"]
-        I_w = self.p["I_wheel"]
-        r = self.p["r"]
-        f_roll = self.p["f_roll"]
-        g = self.p["g"]
-        m_eff = m_total + 2.0 * I_w / r**2
-
-        v = np.zeros_like(self.m_t)
-        for i in range(1, len(self.m_t)):
-            dt = self.m_t[i] - self.m_t[i - 1]
-            tau = self.m_tau[i]
-            a = (2.0 * tau / r - f_roll * m_total * g) / m_eff
-            v[i] = max(0.0, v[i - 1] + a * dt)
-        return v
-
-    def _interp_mission(self, t: float):
-        tau = float(np.interp(t, self.m_t, self.m_tau))
-        delta = float(np.interp(t, self.m_t, self.m_delta))
-        v_ref = float(np.interp(t, self.m_t, self.v_ref_grid))
-        return tau, delta, v_ref
 
     # ---------------------------------------------------------
     # Время симуляции
@@ -189,7 +140,7 @@ class SimRunner(Node):
     def _control_tick(self):
         if self._done:
             return
-        if self.latest_odom is None:
+        if self.latest_odom is None or self.latest_js is None:
             return  # ждём появления /odom
 
         now = self._sim_time()
@@ -204,25 +155,19 @@ class SimRunner(Node):
 
         # --- предмиссионная пауза: нулевая команда ---
         if t_rel < 0.0:
-            self.cmd_pub.publish(Twist())
+            self.driver.stop()
             return
 
         # --- завершение ---
-        if t_rel > self.t_end + 1.0:
+        if t_rel > self.t_end:
+            self.driver.stop()
             self._done = True
             return
 
+        if self.commands and t_rel <= self.commands[-1]["t"]:
+            return
         t_m = min(t_rel, self.t_end)
-        tau, delta, v_ref = self._interp_mission(t_m)
-
-        # --- публикуем cmd_vel ---
-        cmd = Twist()
-        cmd.linear.x = float(v_ref)
-        if abs(delta) > 1e-4 and abs(v_ref) > 1e-6:
-            cmd.angular.z = float(v_ref * np.tan(delta) / self.p["L"])
-        else:
-            cmd.angular.z = 0.0
-        self.cmd_pub.publish(cmd)
+        self.commands.append(self.driver.publish(t_m))
 
         # --- читаем /odom ---
         od = self.latest_odom
@@ -232,6 +177,9 @@ class SimRunner(Node):
         cosy = 1.0 - 2.0 * (q.y * q.y + q.z * q.z)
         yaw = float(np.arctan2(siny, cosy))
 
+        # Сравниваем положения середины задней оси.
+        x = pos.x + self.p["l_r"] * (1 - np.cos(yaw))
+        y = pos.y - self.p["l_r"] * np.sin(yaw)
         vx = float(od.twist.twist.linear.x)
         vy = float(od.twist.twist.linear.y)
         psi_dot = float(od.twist.twist.angular.z)
@@ -258,14 +206,19 @@ class SimRunner(Node):
                 elif n == "susp_FR" and i < len(pos_arr):
                     susp_FR = float(pos_arr[i])
 
+        if not np.isfinite([vx, vy, x, y, yaw, psi_dot, susp_FL, susp_FR, omega_RL, omega_RR]).all():
+            raise RuntimeError("Gazebo вернул нечисловое состояние")
+
         # --- пишем в журнал ---
-        self.actual_points.append((float(pos.x), float(pos.y), 0.02))
+        self.actual_points.append((float(x), float(y), 0.02))
         self.gazebo_rows.append(
             {
                 "t": t_rel,
                 "v_x": vx,
-                "x": float(pos.x),
-                "y": float(pos.y),
+                "v": vx,
+                "v_y": vy,
+                "x": float(x),
+                "y": float(y),
                 "psi": yaw,
                 "psi_dot": psi_dot,
                 "steer_FL": steer_FL,
@@ -288,13 +241,13 @@ class SimRunner(Node):
                 np.interp(t_rel, self.ref["t"].values, self.ref["v_x"].values)
             )
 
-            e_xy = float(np.hypot(pos.x - x_ref, pos.y - y_ref))
-            e_psi = float(yaw - psi_ref)
+            e_xy = float(np.hypot(x - x_ref, y - y_ref))
+            e_psi = float((yaw - psi_ref + np.pi) % (2*np.pi) - np.pi)
 
             r_w = self.p["r"]
             B = self.p["B"]
             l_r = self.p["l_r"]
-            eps = 1e-6
+            eps = 0.05
 
             vx_RL = vx - psi_dot * B / 2.0
             vx_RR = vx + psi_dot * B / 2.0
@@ -328,6 +281,7 @@ class SimRunner(Node):
         now = self._sim_time()
         # маркер фактического пути
         if now - self._last_marker_pub_t >= 0.3 and self.actual_points:
+            self._publish_ref_marker()
             self._publish_act_marker()
             self._last_marker_pub_t = now
         # печать в лог
@@ -350,6 +304,10 @@ class SimRunner(Node):
             return
         self._finalized = True
         os.makedirs("results", exist_ok=True)
+        if self.commands:
+            pd.DataFrame(self.commands).to_csv(
+                f"results/gazebo_cmd_{self.mission_name}.csv", index=False, float_format="%.6f"
+            )
         if self.gazebo_rows:
             pd.DataFrame(self.gazebo_rows).to_csv(
                 f"results/gazebo_{self.mission_name}.csv",
@@ -382,7 +340,7 @@ def main():
     parser.add_argument("--mode", default="slip")
     args, ros_args = parser.parse_known_args()
 
-    with open("config/params.yaml") as f:
+    with open("config/params.yaml", encoding="utf-8") as f:
         params = yaml.safe_load(f)
 
     rclpy.init(args=ros_args if ros_args else None)
@@ -394,13 +352,14 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        node._finalize()
+        if node._done and node.gazebo_rows:
+            node._finalize()
         node.destroy_node()
         try:
             rclpy.shutdown()
         except Exception:
             pass
-    sys.exit(0)
+    sys.exit(0 if node._done and node.gazebo_rows else 1)
 
 
 if __name__ == "__main__":

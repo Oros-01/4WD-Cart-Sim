@@ -1,0 +1,4 @@
+mode=slip
+points_total=312
+points_stable=4
+fraction_stable=0.0128

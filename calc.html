@@ -1,0 +1,88 @@
+<!doctype html><meta charset=utf-8><title>Динамика тележки</title><style>body{max-width:920px;margin:50px auto;font:18px/1.55 Segoe UI,sans-serif;color:#173850}pre{padding:18px;background:#eef5f7;overflow:auto;font-size:14px}h2{margin-top:42px;color:#087873} .out{background:#e8f6ef}</style>
+<h1>Динамика четырёхколёсной тележки</h1><p>Расчёт в СИ. Начало траектории лежит под серединой задней оси. Положительные углы отсчитываются влево. Запускайте ячейки из корня проекта после генерации миссий.</p>
+<pre>from pathlib import Path
+import numpy as np
+import pandas as pd
+import sympy as sp
+from scripts.calc_refs import load_params, integrate_noslip, integrate_slip
+from scripts.compare import compute_checks
+p = load_params()
+mass = p[&quot;m_chassis&quot;] + 4*p[&quot;m_wheel&quot;]
+assert np.isclose(p[&quot;L&quot;], p[&quot;l_f&quot;] + p[&quot;l_r&quot;])
+print(&quot;Масса, кг&quot;, mass, &quot;База, м&quot;, p[&quot;L&quot;])</pre><pre class=out>Масса, кг 58.0 База, м 1.0
+</pre>
+<h2>Кинематика без проскальзывания</h2><p>Поперечная скорость задней оси равна нулю. У передней оси проекция скорости на нормаль к направлению колеса также равна нулю. Отсюда следует связь курса и руления.</p>
+<pre>v, psi, delta, w = sp.symbols(&quot;v psi delta w&quot;, real=True)
+L, m, r, I, g, f = sp.symbols(&quot;L m r I g f&quot;, positive=True)
+xd, yd = v*sp.cos(psi), v*sp.sin(psi)
+yaw_rate = sp.solve(L*w*sp.cos(delta)-v*sp.sin(delta), w)[0]
+print(&quot;dx/dt =&quot;, xd, &quot;dy/dt =&quot;, yd, &quot;dψ/dt =&quot;, yaw_rate)</pre><pre class=out>dx/dt = v*cos(psi) dy/dt = v*sin(psi) dψ/dt = v*tan(delta)/L
+</pre>
+<h2>Энергия и уравнение Лагранжа</h2><p>Продольное приближение README учитывает вращение двух ведущих колёс. Обобщённая сила равна сумме двух сил тяги за вычетом сопротивления качению. Формула применяется на ходу. При покое и недостаточной тяге ускорение обнуляется.</p>
+<pre>tau, a = sp.symbols(&quot;tau a&quot;, real=True)
+T = m*v**2/2 + 2*I*(v/r)**2/2
+Q = 2*tau/r - f*m*g
+acc = sp.solve(sp.diff(T, v, 2)*a - Q, a)[0]
+print(&quot;T =&quot;, T, &quot;\na =&quot;, sp.factor(acc))
+assert yaw_rate.subs(delta, 0) == 0
+assert sp.limit(yaw_rate/delta, delta, 0) == v/L
+assert acc.subs(tau, 0).is_negative
+print(&quot;При свободном выбеге a =&quot;, acc.subs(tau, 0))
+print(&quot;R при δ = 0.25 рад, м&quot;, round(p[&quot;L&quot;]/np.tan(0.25), 4))</pre><pre class=out>T = I*v**2/r**2 + m*v**2/2
+a = -r*(f*g*m*r - 2*tau)/(2*I + m*r**2)
+При свободном выбеге a = -f*g*m*r**2/(2*I + m*r**2)
+R при δ = 0.25 рад, м 3.9163
+</pre>
+<h2>Шины и численное интегрирование</h2><p>В slip для каждой точки контакта вычисляются локальные скорости (vx − ωyᵢ, vy + ωxᵢ). После поворота в оси колеса определяются продольное скольжение κ и угол увода α. Силы Cκ·κ и −Cα·α ограничиваются по каждой оси величиной μN. Баланс моментов даёт Izz·dω/dt = Σ(xᵢFyᵢ − yᵢFxᵢ). Для заднего колеса I·dΩ/dt = τ − rFx. Метод BDF интегрирует восемь состояний. RK45 решает редуцированную систему. Результаты ноутбука сохраняются по режимам.</p>
+<pre>for mode, solver in [(&quot;noslip&quot;, integrate_noslip), (&quot;slip&quot;, integrate_slip)]:
+    for name in [&quot;straight&quot;, &quot;turn&quot;, &quot;curve&quot;] + ([&quot;slip_test&quot;] if mode==&quot;slip&quot; else []):
+        mission = pd.read_csv(f&quot;missions/{name}.csv&quot;)
+        result = solver(p, mission, f&quot;results/notebook/{mode}/ref_{name}.csv&quot;)
+        assert np.isfinite(result.to_numpy()).all()
+        assert np.isclose(result.t.iloc[-1], mission.t.iloc[-1])
+        assert result.loc[result.t &lt; 0.45, &quot;v_x&quot;].abs().max() &lt; 1e-6
+        print(&quot;Конечная скорость, м/с&quot;, round(result.v_x.iloc[-1], 3))</pre><pre class=out>[noslip] -&gt; results/notebook/noslip/ref_straight.csv  (1500 строк)
+Конечная скорость, м/с 14.285
+[noslip] -&gt; results/notebook/noslip/ref_turn.csv  (1500 строк)
+Конечная скорость, м/с 4.914
+[noslip] -&gt; results/notebook/noslip/ref_curve.csv  (1500 строк)
+Конечная скорость, м/с 4.914
+[slip]   -&gt; results/notebook/slip/ref_straight.csv  (2000 строк)
+Конечная скорость, м/с 14.286
+[slip]   -&gt; results/notebook/slip/ref_turn.csv  (2000 строк)
+Конечная скорость, м/с 3.673
+[slip]   -&gt; results/notebook/slip/ref_curve.csv  (2000 строк)
+Конечная скорость, м/с 4.522
+[slip]   -&gt; results/notebook/slip/ref_slip_test.csv  (2000 строк)
+Конечная скорость, м/с 22.437
+</pre>
+<h2>Сверка текущего прогона</h2><p>Таблица использует файлы непосредственно в results. Скорость усредняется на интервале 12–15 с, радиус вычисляется по отношению средних скоростей с 10 с. Просадка измеряется до старта. Пропуски означают отсутствие измерений. Для a_roll нужен отдельный свободный выбег.</p>
+<pre>checks = pd.DataFrame(compute_checks(p))
+print(checks.to_string(index=False, na_rep=&quot;—&quot;))</pre><pre class=out>      check  expected       ref    gazebo  error_pct pass
+       v_ss 11.440000 12.759230 12.558849   1.570478 True
+       R_ss  3.916317  4.136790  4.212120   1.820982 True
+psi_dot_amp  0.667000  0.598800  0.680286  13.608216 True
+         x0  0.009500  0.009483  0.008128  14.288727 True
+     a_roll  0.098100  0.095183         —          — None
+</pre>
+<h2>Четыре подвески на неровностях</h2><p>Входной файл results/bumps.csv содержит измеренные координаты и ход стоек в метрах. Кузов имеет три степени свободы. Вычислим параметры свободных колебаний и решение для заданной дороги. Вывод приведён в mechanics.pdf.</p>
+<pre>from scripts.suspension import calculate
+M = p[&#x27;m_chassis&#x27;] - 6*p[&#x27;m_carrier&#x27;]
+k, c = p[&#x27;susp_k&#x27;], p[&#x27;susp_c&#x27;]
+m1 = M/4
+omega = np.sqrt(k/m1)
+zeta = c/(2*np.sqrt(k*m1))
+print(&#x27;Статическое сжатие, мм&#x27;, 1000*m1*p[&#x27;g&#x27;]/k)
+print(&#x27;Частота, Гц&#x27;, omega/(2*np.pi), &#x27;Доля критического демпфирования&#x27;, zeta)
+print(&#x27;Частота затухающих колебаний, Гц&#x27;, omega*np.sqrt(1-zeta**2)/(2*np.pi))
+history, metrics = calculate()
+assert np.isfinite(history.to_numpy()).all()
+print(metrics.round(3).to_string(index=False))</pre><pre class=out>Статическое сжатие, мм 8.02785
+Частота, Гц 5.563588628245212 Доля критического демпфирования 0.17478529162090872
+Частота затухающих колебаний, Гц 5.477945927860673
+wheel  static_mm  rest_gz_mm  min_calc_mm  max_calc_mm  min_gz_mm  max_gz_mm  rmse_mm  max_err_mm  peak_force_N
+   FL      8.028       7.955       -4.845       28.205     -1.754     22.886    2.854      13.824       423.346
+   FR      8.028       8.037      -12.458       22.923     -2.150     20.809    2.597      11.107       351.980
+   RL      8.028       7.957      -12.456       20.693     -1.662     21.069    2.647      11.557       316.832
+   RR      8.028       8.040       -4.936       28.253     -1.807     22.053    2.118       9.935       424.155
+</pre>
